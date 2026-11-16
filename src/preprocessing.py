@@ -45,3 +45,46 @@ class RefugeDataset(Dataset):
         img = self.transform(img)
         label = entry["Label"]
         return img, label
+    
+    
+    
+import pandas as pd
+
+
+class ManifestDataset(Dataset):
+    """Loads the images listed in the split CSV (columns: path, label, source, split)."""
+    def __init__(self, manifest_path, split, transform):
+        df = pd.read_csv(manifest_path)
+        self.df = df[df["split"] == split].reset_index(drop=True)
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.df)
+
+    def __getitem__(self, idx):
+        row = self.df.iloc[idx]
+        img = Image.open(row["path"]).convert("RGB")
+        return self.transform(img), int(row["label"])
+    
+class RimOneDataset(Dataset):
+    """RIM-ONE DL images from folders named glaucoma / normal.
+    Labels use the REFUGE convention: 0 = normal, 1 = glaucoma."""
+    LABELS = {"normal": 0, "glaucoma": 1}
+
+    def __init__(self, partition_dir, subsets, transform):
+        self.samples = []
+        for subset in subsets:  # for example "training_set", "test_set"
+            for cls, label in self.LABELS.items():
+                folder = os.path.join(partition_dir, subset, cls)
+                for name in sorted(os.listdir(folder)):
+                    if name.lower().endswith((".png", ".jpg", ".jpeg")):
+                        self.samples.append((os.path.join(folder, name), label))
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, idx):
+        path, label = self.samples[idx]
+        img = Image.open(path).convert("RGB")
+        return self.transform(img), label
