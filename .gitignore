@@ -223,3 +223,7 @@ data/
 models/
 *.pt
 *.pth
+
+# Dashboard (Node.js)
+node_modules/
+hospital-dashboard/dist/

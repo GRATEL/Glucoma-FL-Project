@@ -1,168 +1,247 @@
-# Privacy-Preserving Federated Learning for Glaucoma Detection
+# Glaucoma Detection with Federated Learning
 
-## Overview
+This project trains a model to spot glaucoma in eye photos (retinal fundus images). The photos are spread across three pretend hospitals, and the photos never leave the hospital they belong to.
 
-This project explores the use of Federated Learning (FL) for glaucoma detection across multiple simulated healthcare institutions, while keeping patient retinal images local to each institution.
+Each hospital trains the model on its own photos and sends back only what the model learned. A central server combines those updates into one shared model. This is called **federated learning**.
 
-Instead of collecting fundus images from different hospitals into one central location, each simulated hospital trains its own local model on its own data. Only the model updates, not the raw images, are shared with a central server, where they get aggregated into an improved global model. This lets multiple institutions contribute to a shared model without ever having to hand over patient data.
+I wanted to answer two questions:
 
-The project looks specifically at how heterogeneous (non-IID) data distributions across hospitals affect federated learning performance compared to centralized training. For example, one hospital might see mostly healthy patients while another sees mostly glaucoma cases, and we want to understand what that imbalance does to the model.
+1. Does the model do worse when the hospitals have very different patients (one sees mostly healthy eyes, another mostly glaucoma), compared with putting all the photos in one place?
+2. How much privacy protection (differential privacy) can I add before the model gets noticeably worse?
 
-Research question: How does variation in data distribution and image quality between simulated healthcare institutions affect the performance of federated learning for glaucoma detection, compared with centralized learning? And how much extra privacy and security protection can be added before it starts costing too much accuracy?
+> This is a student research project. It is not a medical tool and must not be used to diagnose anyone.
 
-## Objectives
+---
 
-* Implement a federated learning workflow for glaucoma detection using retinal fundus images.
-* Simulate three healthcare institutions ("hospitals") with separate, unequal datasets.
-* Train a ResNet-18 model locally at each simulated hospital using transfer learning.
-* Aggregate local model updates using FedAvg, and compare against FedProx.
-* Compare federated learning against centralized training as a baseline.
-* Investigate how heterogeneous class distributions (normal vs. glaucoma) across hospitals affect global model performance.
-* Compare secure aggregation and differential privacy as optional add on protections, and evaluate their accuracy trade offs.
-* Build a simple hospital login dashboard and deploy the system to AWS.
+## What's in here
 
-## Architecture
+| Folder or file | What it is |
+|---|---|
+| `src/` | Scripts that prepare the data and train the normal (non-federated) model |
+| `quickstart-pytorch/` | The federated learning app (built with Flower) |
+| `quickstart-pytorch/pyproject.toml` | Settings for the federated runs (rounds, learning rate, privacy, etc.) |
+| `run_all_10rounds.ps1` | Runs all the main experiments in one go |
+| `run_dp.ps1`, `run_dp_seeds.ps1` | Run the privacy experiments |
+| `dashboard_server.py` | The backend for the hospital dashboard. It reads the results and photo counts. |
+| `hospital-dashboard/` | The hospital dashboard website (React) |
+| `results/` | One CSV file per experiment, with the scores for every round |
+| `reports/` | Progress reports |
 
-The project follows a simulated multi hospital federated learning architecture:
+---
+
+## Before you start
+
+You need:
+
+- **Windows** with PowerShell (the run scripts are `.ps1` files)
+- **Python 3.10 or newer**
+- About **2 GB** of free space for the datasets
+
+The images are **not** in this repo. Download them yourself:
+
+- **REFUGE**: from the Kaggle mirror at [kaggle.com/datasets/arnavjain1/glaucoma-datasets](https://www.kaggle.com/datasets/arnavjain1/glaucoma-datasets)
+- **RIM-ONE DL**: use the "partitioned by hospital" version
+
+Put them here:
 
 ```text
-                ┌─────────────────────┐
-                │   Federated Server   │
-                │                     │
-                │   Global Model      │
-                │   FedAvg / FedProx  │
-                └──────────┬──────────┘
-                           │
-             Model Updates │
-                           │
-        ┌──────────────────┼──────────────────┐
-        │                  │                  │
-        ▼                  ▼                  ▼
-┌───────────────┐  ┌───────────────┐  ┌───────────────┐
-│  Hospital A   │  │  Hospital B   │  │  Hospital C   │
-│               │  │               │  │               │
-│ Local Data    │  │ Local Data    │  │ Local Data    │
-│ Local Model   │  │ Local Model   │  │ Local Model   │
-│ (ResNet-18)   │  │ (ResNet-18)   │  │ (ResNet-18)   │
-└───────────────┘  └───────────────┘  └───────────────┘
+data/raw/REFUGE/            (with train, val and test folders inside)
+data/raw/RIM-ONE_DL/partitioned_by_hospital/
 ```
 
-Raw fundus images stay within each simulated hospital at all times. Only model parameters and updates travel to the federated server. Each hospital also has its own login protected dashboard for managing its local data and training.
+---
 
-## Dataset
+## How to use it
 
-The project uses the REFUGE dataset (Retinal Fundus Glaucoma Challenge), accessed through a public Kaggle mirror ([kaggle.com/datasets/arnavjain1/glaucoma-datasets](https://www.kaggle.com/datasets/arnavjain1/glaucoma-datasets)). Direct registration with the official REFUGE organizers at refuge.grand-challenge.org was declined, so the Kaggle mirror is being used instead.
+### 1. Set up Python
 
-REFUGE contains:
-* 1,200 color retinal fundus photographs, split into train (400 images), validation, and test sets
-* Glaucoma classification labels (`0` for normal, `1` for glaucoma), confirmed through each split's `index.json`
-* Optic disc and optic cup segmentation masks (`Masks` and `Masks_Cropped`), which could later support cup to disc ratio analysis
-* Fovea coordinates, which aren't used in this project
+Open PowerShell in the project folder and run:
 
-The training set's class distribution (40 glaucoma, 360 normal) was checked and matches the official REFUGE statistics, confirming the mirror is a faithful copy.
+```powershell
+python -m venv .venv-fl
+.\.venv-fl\Scripts\Activate.ps1
+pip install -e quickstart-pytorch
+pip install matplotlib
+```
 
-For the federated experiments, the training data is split across three simulated hospitals with deliberately different class balances:
+### 2. Point the project at your folder
 
-| Hospital | Normal | Glaucoma |
+Open `quickstart-pytorch/pyproject.toml` and find this line:
+
+```toml
+project-root = "C:/Users/folaj/OneDrive/Desktop/research fed/Glaucoma_FL_Project"
+```
+
+Change it to the folder where **you** saved the project. Use forward slashes `/`.
+
+The `.ps1` scripts also start with a `Set-Location` line that has my folder in it. Change those too.
+
+### 3. Split the photos between the three hospitals
+
+Run these one after the other:
+
+```powershell
+python src/make_refuge_split.py
+python src/make_hospital_split.py
+python src/make_balanced_split.py
+```
+
+This creates the files in `data/processed/` that tell each hospital which photos are theirs.
+
+**The uneven split** (the main experiment):
+
+| Hospital | Photos | Mostly... |
 |---|---|---|
-| Hospital A | ~80% | ~20% |
-| Hospital B | ~50% | ~50% |
-| Hospital C | ~20% | ~80% |
+| A | 400 | healthy eyes (about 8% glaucoma) |
+| B | 120 | a mix |
+| C | 120 | glaucoma (about 60%) |
 
-A balanced, even three way split is also used as a control, so the effect of heterogeneity can be isolated from other variables.
+**The balanced split** uses the same 640 photos, shared out evenly. It's there to compare against.
 
-> Note: Raw dataset files are not included in this repository. See the official REFUGE source at refuge.grand-challenge.org, or the Kaggle mirror linked above, for access and licensing information.
+### 4. Run one federated training
 
-## Federated Learning Process
-
-1. Preprocess the REFUGE fundus images (resize to 224x224, ImageNet normalization).
-2. Divide the training data among the three simulated hospital clients, first balanced, then heterogeneous.
-3. Initialize a global ResNet-18 model, pretrained on ImageNet with the final layer adapted for binary classification.
-4. Send the global model to the participating hospital clients.
-5. Train the model locally on each hospital's data.
-6. Send the resulting model updates to the federated server.
-7. Aggregate the updates using FedAvg, then separately using FedProx, so the two can be compared.
-8. Update the global model.
-9. Repeat this process for multiple communication rounds.
-10. Evaluate the resulting global model against the centralized baseline.
-
-## Technologies
-
-* Python, the primary programming language
-* PyTorch and torchvision, for the deep learning framework and the pretrained ResNet-18
-* Flower, the federated learning framework
-* NumPy and Pandas, for numerical computing and data processing
-* Matplotlib, for visualization
-* Jupyter Notebook, for experimentation and analysis
-* AWS (EC2, S3, IAM), for cloud deployment of the federated system
-
-## Project Structure
-
-```text
-Glaucoma_FL_Project/
-│
-├── .venv/
-│
-├── data/
-│   ├── raw/
-│   │   └── REFUGE/          # train / val / test, Images_Cropped, Masks_Cropped, index.json
-│   ├── processed/
-│   └── hospitals/           # per hospital data splits (balanced and heterogeneous)
-│
-├── models/
-│
-├── notebooks/
-│
-├── results/
-│
-├── src/
-│   ├── preprocessing.py     # RefugeDataset class, transforms
-│   ├── model.py              # ResNet-18 setup (planned)
-│   ├── train.py               # centralized baseline training (planned)
-│   ├── client.py              # Flower client (planned)
-│   └── server.py              # Flower server, FedAvg, FedProx (planned)
-│
-├── requirements.txt
-├── README.md
-└── .gitignore
+```powershell
+flwr run quickstart-pytorch --stream --federation-config="num-supernodes=3" --run-config="seed=1 num-server-rounds=10"
 ```
 
-## Evaluation
+When it finishes, the scores are saved in `results/fl_fedavg_seed1.csv`.
 
-Model performance is evaluated using:
+You can change the run by adding settings inside `--run-config`:
 
-* Accuracy, sensitivity (recall), specificity, precision, F1 score, and ROC AUC
-* Confusion matrix
-* Training and validation loss curves
-* Federated specific metrics, including the number of communication rounds needed to converge, per client local accuracy, and communication cost
+| Setting | What it does | Example |
+|---|---|---|
+| `num-server-rounds` | How many rounds of training | `num-server-rounds=10` |
+| `seed` | Changes the random start, so you can repeat a run | `seed=2` |
+| `balanced` | Use the even split instead of the uneven one | `balanced=true` |
+| `proximal-mu` | Switch from FedAvg to FedProx | `proximal-mu=0.1` |
+| `dp-clip` | Turns on privacy: the biggest update a hospital is allowed to send | `dp-clip=1.0` |
+| `dp-noise` | How much random noise to add to each update (more = more private, less accurate) | `dp-noise=0.01` |
 
-These results are used to compare centralized training, FedAvg, and FedProx, both under balanced and heterogeneous hospital data.
+For example, a private run with a small amount of noise:
 
-## Privacy and Security Considerations
+```powershell
+flwr run quickstart-pytorch --stream --federation-config="num-supernodes=3" --run-config="seed=1 num-server-rounds=10 dp-clip=1.0 dp-noise=0.01"
+```
 
-Federated learning reduces the need to move sensitive healthcare data to a centralized location, since training happens locally at each hospital and only model updates are ever shared.
+### 5. Train the normal model to compare against
 
-That said, FL on its own doesn't guarantee complete privacy. Model updates can still leak information about the underlying training data, for example through gradient inversion or membership inference attacks. This project plans to evaluate two additional protections as a comparative experiment:
+This puts all the photos in one place and trains on them directly:
 
-* Secure aggregation, which hides each hospital's individual update from the server, so only the combined average is ever visible.
-* Differential privacy (DP), which adds calibrated noise to each hospital's update, providing a mathematically provable privacy guarantee at some cost to accuracy.
+```powershell
+python src/train_centralized.py --epochs 10 --seed 1
+```
 
-The planned experiment compares four setups: no privacy add ons, secure aggregation alone, DP alone, and both combined. The goal is to characterize the accuracy and privacy trade off rather than declare a single "best" method.
+### 6. Or run everything at once
 
-## Future Improvements
+```powershell
+.\run_all_10rounds.ps1     # FedAvg, FedProx and the normal model, 3 seeds each
+.\run_dp.ps1               # privacy runs with different noise levels
+.\run_dp_seeds.ps1         # repeats the privacy runs with seeds 2 and 3
+```
 
-* Grad-CAM explainability, to visualize which image regions drive each prediction
-* Cup to disc ratio analysis using REFUGE's segmentation annotations
-* More realistic non-IID splits, for example simulating camera or equipment differences rather than just class imbalance
-* Newer federated learning algorithms beyond FedAvg and FedProx, such as FedNova or SCAFFOLD
-* Blockchain based update logging
-* Multimodal data, combining OCT, fundus, and EHR data
-* Testing with real hospital partners, which would require ethics and regulatory approval and is out of scope for this project
+These take a long time (hours). Leave your computer on.
 
-## Disclaimer
+### 7. Watch training on the hospital dashboard
 
-This project is intended for research and educational purposes only. It is not a clinical diagnostic system and should not be used to make medical decisions.
+The project has a hospital dashboard where each hospital signs in and sees its own page:
+
+- how many training photos it has
+- how many are glaucoma and how many are normal (with a coloured bar)
+- where its photos came from (REFUGE or RIM-ONE)
+- the latest training run, round by round, with a progress bar
+- a reminder that the photos never leave the hospital
+
+The dashboard has two parts:
+
+| Part | Where it is | What it does |
+|---|---|---|
+| Backend | `dashboard_server.py` (in this project) | Reads the photo counts and the results files |
+| Website | `hospital-dashboard/` (in this project) | The pages you see and sign in to |
+
+You need **Node.js 18 or newer** for the website.
+
+**Step A: start the backend.** In PowerShell, in this project folder:
+
+```powershell
+python dashboard_server.py
+```
+
+Leave this window open. It runs at `http://localhost:8000`.
+
+**Step B: start the website.** Open a second PowerShell window in this project folder and run:
+
+```powershell
+cd hospital-dashboard
+npm install
+npm run dev
+```
+
+You only need `npm install` the first time.
+
+**Step C: open it.** Go to the address it prints, usually **http://localhost:5173**, and sign in. The password for every account is `demo`.
+
+| Username | Hospital |
+|---|---|
+| `hospital-a` | Hospital A |
+| `hospital-b` | Hospital B |
+| `hospital-c` | Hospital C |
+
+**Step D: start training** in a third window, the normal way (steps 4 to 6). The dashboard checks for new results every 5 seconds and shows each round as it finishes.
+
+The dashboard only **watches** training. It can't start or stop it.
+
+---
+
+## Reading the results
+
+Each CSV in `results/` has one row per round. The file name tells you what the run was:
+
+```text
+fl_fedavg_dp_c1.0_z0.01_seed2.csv
+   │       │   │     │      └─ seed 2
+   │       │   │     └─ noise 0.01
+   │       │   └─ clip 1.0
+   │       └─ privacy was on
+   └─ FedAvg
+```
+
+Files starting with `centralized_` are the normal model, which is used for comparison.
+
+Each row has 4 scores. The model is tested on two separate test sets, REFUGE and RIM-ONE:
+
+| Column | What it means |
+|---|---|
+| `refuge_auc`, `rimone_auc` | How well the model tells glaucoma from healthy eyes overall. 1.0 is perfect, 0.5 is guessing. |
+| `refuge_se90`, `rimone_se90` | How many glaucoma cases it catches while still getting at least 90% of healthy eyes right. Higher is better. |
+
+---
+
+## How it works
+
+```text
+             Server
+      (combines the updates)
+         /      |      \
+        /       |       \
+  Hospital A  Hospital B  Hospital C
+  own photos  own photos  own photos
+```
+
+1. The server sends the model to each hospital.
+2. Each hospital trains it on its own photos.
+3. Each hospital sends back only the changes to the model, never the photos.
+4. With privacy on, each hospital caps the size of its update and adds random noise before sending it.
+5. The server averages the updates into a better model.
+6. This repeats for 10 rounds.
+
+The model is ResNet-18, already trained on everyday photos (ImageNet) and then fine-tuned to tell healthy eyes from glaucoma.
+
+---
+
+## Built with
+
+Python, PyTorch, Flower, pandas and scikit-learn. The dashboard uses React and Vite.
 
 ## License
 
-This project is licensed under the MIT License. See the `LICENSE` file for more information.
+MIT. See `LICENSE`.
