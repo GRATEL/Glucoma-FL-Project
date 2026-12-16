@@ -38,3 +38,5 @@ learning-rate = 0.0001
 batch-size = 16
 proximal-mu = 0.0
 project-root = "C:/Users/folaj/OneDrive/Desktop/research fed/Glaucoma_FL_Project"
+dp-clip = 0.0
+dp-noise = 0.0

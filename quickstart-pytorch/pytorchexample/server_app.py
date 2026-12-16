@@ -59,7 +59,12 @@ def main(grid: Grid, context: Context) -> None:
     seed = int(cfg["seed"])
 
     balanced = bool(cfg["balanced"])
-    run_name = ("fedavg" if mu == 0 else f"fedprox_mu{mu}") + ("_balanced" if balanced else "") + f"_seed{seed}"
+    dp_clip = float(cfg["dp-clip"])
+    dp_noise = float(cfg["dp-noise"])
+    run_name = ("fedavg" if mu == 0 else f"fedprox_mu{mu}") + ("_balanced" if balanced else "")
+    if dp_clip > 0:
+        run_name += f"_dp_c{dp_clip}_z{dp_noise}"
+    run_name += f"_seed{seed}"
     results_dir = Path(project_root) / "results"
     results_dir.mkdir(exist_ok=True)
     csv_path = results_dir / f"fl_{run_name}.csv"
